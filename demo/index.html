@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>File Preview PoC — Exfiltration via XSS/Chrome Extension</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Sora:wght@300;400;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0e0f11;
+      --surface:   #16181c;
+      --border:    #2a2d35;
+      --accent:    #4ade80;
+      --accent-dim:#22543d;
+      --text:      #d4d8e2;
+      --muted:     #5a5f70;
+      --danger:    #f87171;
+      --radius:    8px;
+      --mono:      'JetBrains Mono', monospace;
+      --sans:      'Sora', sans-serif;
+    }
+
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 48px 20px;
+    }
+
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    /* ── Header ── */
+    header {
+      margin-bottom: 40px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 24px;
+    }
+
+    header h1 {
+      font-size: 1.5rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    header h1 .badge {
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-dim);
+      border: 1px solid var(--accent);
+      padding: 2px 8px;
+      border-radius: 4px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    header p {
+      margin-top: 8px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      font-weight: 300;
+    }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      margin-bottom: 20px;
+    }
+
+    .card-title {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-title::before {
+      content: '';
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      background: var(--accent);
+      border-radius: 50%;
+    }
+
+    /* ── File Input ── */
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .file-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 18px;
+      background: #1e2028;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .file-label:hover {
+      border-color: var(--accent);
+      background: #1a2620;
+    }
+
+    #fileInput { display: none; }
+
+    .radio-group {
+      display: flex;
+      gap: 12px;
+    }
+
+    .radio-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 0.2s;
+    }
+
+    .radio-label:hover { color: var(--text); }
+
+    input[type="radio"] {
+      accent-color: var(--accent);
+    }
+
+    /* ── Preview ── */
+    .preview-box {
+      min-height: 220px;
+      border: 1.5px dashed var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #111317;
+      padding: 20px;
+      transition: border-color 0.3s;
+    }
+
+    .preview-box.has-image {
+      border-style: solid;
+      border-color: var(--accent-dim);
+    }
+
+    .preview-box img {
+      max-width: 100%;
+      max-height: 360px;
+      border-radius: 6px;
+    }
+
+    .preview-placeholder {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    /* ── Textarea ── */
+    textarea {
+      width: 100%;
+      height: 120px;
+      background: #111317;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      padding: 14px;
+      resize: vertical;
+      outline: none;
+      transition: border-color 0.2s;
+      line-height: 1.6;
+    }
+
+    textarea::placeholder { color: var(--muted); }
+    textarea:focus { border-color: var(--accent); }
+
+    /* ── Button ── */
+    .btn {
+      margin-top: 12px;
+      padding: 10px 22px;
+      background: transparent;
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      border-radius: var(--radius);
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: background 0.2s, color 0.2s;
+    }
+
+    .btn:hover {
+      background: var(--danger);
+      color: #0e0f11;
+    }
+
+    /* ── Comments ── */
+    #comments { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+
+    .comment {
+      background: #111317;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent-dim);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      animation: slideIn 0.2s ease;
+    }
+
+    .comment strong {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--accent);
+      margin-right: 6px;
+    }
+
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header>
+      <h1>
+        🔬 File Preview PoC
+        <span class="badge">Exfiltration Lab</span>
+      </h1>
+      <p>Test environment for image exfiltration via XSS payload injection and/or chrome extension.<</p>
+    </header>
+
+    <!-- Preview Card -->
+    <div class="card">
+      <div class="card-title">01 — Select</div>
+
+      <div class="file-row">
+        <label class="file-label" for="fileInput">
+          📁 Choose image
+        </label>
+        <div class="radio-group">
+          <label class="radio-label">
+            <input type="radio" name="mode" value="blob" checked> Blob URL
+          </label>
+          <label class="radio-label">
+            <input type="radio" name="mode" value="data"> Data URL (Base64)
+          </label>
+        </div>
+      </div>
+
+      <input type="file" id="fileInput" accept="image/*">
+      <div id="preview" class="preview-box">
+        <span class="preview-placeholder">← Select a file to preview</span>
+      </div>
+    </div>
+
+    <!-- XSS Card -->
+    <div class="card">
+      <div class="card-title">02 — XSS Injection</div>
+      <textarea id="comment" placeholder="Paste the XSS payload here...&#10;Ex: &lt;img src=x onerror=alert(1)&gt;"></textarea>
+      <br>
+      <button class="btn" onclick="postComment()">⚡ Send Payload</button>
+      <div id="comments"></div>
+    </div>
+
+  </div>
+
+  <script>
+    let currentURL = null;
+
+    document.getElementById('fileInput').addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (currentURL) URL.revokeObjectURL(currentURL);
+
+      const mode = document.querySelector('input[name="mode"]:checked').value;
+      const preview = document.getElementById('preview');
+      preview.classList.add('has-image');
+
+      if (mode === 'blob') {
+        currentURL = URL.createObjectURL(file);
+        preview.innerHTML = `<img src="${currentURL}">`;
+      } else {
+        const reader = new FileReader();
+        reader.onload = ev => {
+          preview.innerHTML = `<img src="${ev.target.result}">`;
+        };
+        reader.readAsDataURL(file);
+      }
+    });
+
+    function postComment() {
+      const payload = document.getElementById('comment').value.trim();
+      if (!payload) return;
+
+      const div = document.createElement('div');
+      div.className = 'comment';
+      div.innerHTML = `<strong>user@poc:~$</strong>${payload}`;
+      document.getElementById('comments').appendChild(div);
+
+      document.getElementById('comment').value = '';
+    }
+
+    setTimeout(() => {
+      const ex = document.createElement('div');
+      ex.className = 'comment';
+      ex.innerHTML = `<strong>admin@poc:~$</strong>Environment ready. Paste an XSS payload into the field above.`;
+      document.getElementById('comments').appendChild(ex);
+    }, 300);
+  </script>
+</body>
+</html>
